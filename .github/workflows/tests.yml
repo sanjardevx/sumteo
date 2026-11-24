@@ -1,6 +1,6 @@
 name: Tests
 
-# Runs the full pytest suite on every push and pull request.
+# Runs the full pytest suite and checks the dashboard (types, lint, production build) on every push and pull request.
 # No video or GPU is needed: the tests use small synthetic frames.
 on:
   push:
@@ -43,3 +43,33 @@ jobs:
 
       - name: Run tests
         run: pytest -q -rs
+
+  dashboard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The production build also generates the route types that tsc checks; no map key is needed to build.
+      - name: Build
+        run: npm run build
+        env:
+          NEXT_TELEMETRY_DISABLED: "1"
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Lint
+        run: npx eslint .
