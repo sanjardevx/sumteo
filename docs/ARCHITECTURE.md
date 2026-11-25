@@ -242,6 +242,16 @@ becomes an event is the engine's job. Rules not listed with a severity mapping u
 
 Turbulence is used only inside the RED escalation for now (hard to tune as its own rule on stock video).
 
+**Upgrade phase (decided, not built yet):**
+- **Crowd pressure** per zone = density × variance of the local flow velocity (Helbing et al. 2007; people/m² ×
+  (m/s)² → 1/s²), computed from the density map and the flow grid. It replaces or adds to turbulence in the RED
+  escalation; which of the two is decided with the user from its numbers on our recordings. Thresholds are taken
+  from the literature and go in config only.
+- **Density forecast** 5–10 min ahead per zone, from the smoothed density and inflow series. It starts with a simple
+  baseline, and uses a model only if it beats the baseline on recordings. It is shown as a forecast with its
+  uncertainty, never as a measured level. Whether it may raise an early warning is decided with the user first.
+- Both get unit tests on fake metric sequences, like every rule here (PLAN.md *Upgrade phase*, step 5).
+
 > **Known limitation — outflow overcounts.** On crowd_02, outflow read ~40% high before Day 4 (by eye 7–8, system 11):
 > tracks that start just inside the zone and walk out, and track fragments near the line. That biases inflow ÷ outflow
 > **low**, so `INFLOW_IMBALANCE` may fire late or not at all — the unsafe direction for an early warning. The OUT dwell
@@ -259,7 +269,8 @@ Turbulence is used only inside the RED escalation for now (hard to tune as its o
 > people/m² reading, the levels and the rise rate (people/m² per minute) are then low too — the **unsafe direction**: a
 > real crowd would reach a level later than the system shows it. The shape over time holds (build-up and clearing are
 > followed). Measured on one camera and 40 s; not corrected — a correction factor fitted on the held-out clip would
-> turn it into tuning data, so any fix needs new footage.
+> turn it into tuning data, so any fix needs new footage. **Upgrade phase:** a zero-shot comparison of density
+> models on Kaggle (CroHD HT21-01/02/04 as held-out), fine-tuning only if needed (§5, *Upgrade phase, step 4a*).
 
 ### 2.7 Events (`src/sumteo/events/`)
 - `models.py` — `Condition(type, zone_id, track_id, details)`, `Event(id, camera_id, type, severity, ts, zone_id, details, snapshot_path, verified, acknowledged)`
@@ -324,6 +335,8 @@ the API process; role routing (`notifiers.routes`, roles `security` / `admin`) h
 For CRITICAL events only, send the **face-blurred** snapshot to a vision LLM:
 "Is this crowd dangerously dense or pushing? Answer yes/no + reason."
 Used to *annotate* the alert (never to suppress a CRITICAL alert silently — a human always sees it).
+Not built (Backlog). The upgrade phase's Gemini assistant (§2.14) is text-only and never sees frames, so it doesn't
+replace this check.
 
 ### 2.10 Privacy (`src/sumteo/privacy/blur.py`)
 - Face **detection** only (to blur), never face **recognition**. No identities are stored.
@@ -483,7 +496,7 @@ rejected. References: Seoul's real-time city data map (data.seoul.go.kr/SeoulRtd
 - **Location:** the demo map and the simulated camera positions sit around Itaewon Station (Yongsan-gu). Footage is
   still from elsewhere (stock clips, and CroHD HT21-03 for crossing_demo); every camera is labeled "stock clip (<source>), demo position". See DATA.md §2 for the
   rule on using the location.
-- **Maps:** Kakao Maps JS SDK (user decision; replaced Naver). The JavaScript key from the user's Kakao Developers app
+- **Maps:** Kakao Maps JS SDK (user decision; replaced Naver; a swap back to Naver on the existing UI is **open**, below). The JavaScript key from the user's Kakao Developers app
   goes in `dashboard/.env.local` as `NEXT_PUBLIC_KAKAO_MAP_KEY` — public by design, so it is domain-restricted in Kakao
   Developers to `localhost:3000`, `127.0.0.1:3000` and later the real domain. The map sits behind one component, so the
   provider can be swapped in one place.
@@ -540,6 +553,16 @@ rejected. References: Seoul's real-time city data map (data.seoul.go.kr/SeoulRtd
 - **Later (after Day 6):** deploy on a bought domain with access limited to selected people — needs its own design
   (auth in front of the API, dashboard and MJPEG) before it's built.
 
+**Upgrade phase: redesign dropped (user decision).** Three throwaway directions were built and shown on a local port
+(PLAN.md *Upgrade phase*, step 2). The user's verdict was "none of them, i decided not change cus its too bad". **The v2
+UI described above stays.** The direction routes were removed and never committed, and the rebuild (step 3) is
+cancelled.
+- **Map: open.** Naver ("for map we have to change to naver map") was planned as part of the rebuild. Whether to swap
+  Kakao for NAVER Maps on the existing UI is being asked. Until the user answers, Kakao stays. If the swap goes ahead,
+  it happens inside the single map component, with a domain-restricted NCP Client ID in `dashboard/.env.local`.
+- The data ideas from the Stitch prototypes (a density trend line per camera, "why this alert", an hourly alert
+  history) were part of the redesign and aren't planned on their own.
+
 ### 2.13 City context (extra)
 Seoul's real-time city data (data.seoul.go.kr, free API key) gives a 4-level congestion label for ~120 hotspots,
 estimated from mobile signals, updated every 5 min with ~15 min delay. Shown next to our live level as the
@@ -554,6 +577,28 @@ estimated from mobile signals, updated every 5 min with ~15 min delay. Shown nex
 - `/admin`: a separate panel under the Seoul mini-map — area, label, min–max people, time, and "mobile-signal estimate
   for the whole area · every 5 min, ~15 min late"; **no level colours**, so it is never read as our level. Without a
   key: "City data off — add SEOUL_API_KEY to .env".
+
+### 2.14 Text assistant (Gemini, upgrade phase; not built yet)
+User: "we will use gemini free trial api". Uses:
+- **Shift handover report:** a summary of a time range from the event log (events, acks, orders, open alerts,
+  escalations).
+- **Questions over the event log** in plain language, e.g. "which camera went ORANGE most since 18:00?". The answer
+  cites the event rows it used.
+- **Drafts** of signboard text (Korean + English) and text messages. A human approves or edits each draft before
+  anything is shown on a signboard or sent. Nothing is published automatically.
+
+Rules:
+- **Text only.** The free tier may use inputs to improve Google's products, so **no frames, snapshots or video are
+  ever sent**, blurred or not. Only event-log text and numbers are sent. Free text the operators typed (order text) is
+  sent only for the report, and the UI says so.
+- **Annotates only.** It never creates, suppresses, downgrades or closes an alert, and it never acknowledges one (the
+  same rule as §2.9). Its output is labelled as AI-generated.
+- **Rate limits:** answers are cached by input (the same range or question over the same events → the cached answer).
+  When the key is missing, the limit is hit or the call fails, the feature says so and everything else keeps working.
+- **Key:** `GEMINI_API_KEY` in `.env`. It is read only by the API process and is never sent to the dashboard. Error
+  messages never include it.
+- **Module:** `src/sumteo/assist/` behind one client interface, so the provider is swapped in one file. Tests use a fake
+  client, with no network.
 
 ---
 
@@ -582,12 +627,25 @@ docker compose up                             (replay-only demo: API + dashboard
 Python-heavy parts serialize on the GIL; as processes 8.8 + 4.1 FPS (alone 14.9 / 6.6; the shared GPU is the remaining
 cost). File sources loop for the demo (`runtime.loop`, set by the server); the video clock keeps counting across loops.
 Swap the queues + Hub for Redis only if cameras run on several machines.
+
+**Compute (upgrade phase, user decision):** "my mack cant handle that, so we can use server gpus".
+- **Kaggle** (GPU notebooks): training and evaluation of the dense counting model. Data and weights are never
+  committed.
+- **Colab:** recording runs, as on Day 6 (`notebooks/record_colab.ipynb`).
+- **Modal** (serverless GPU, free monthly credits): only an optional live demo with one camera, and only after real
+  auth exists (§2.12, *Later*).
+- **Mac:** a thin client running the API in replay mode and the dashboard.
+- **Ollama Pro** isn't used, because the models here are vision models and the only LLM use is Gemini text (§2.14).
 **Shutdown:** MJPEG streams never end, so `serve.py` gives uvicorn `timeout_graceful_shutdown=3`; after 3 s the lifespan
 cleanup still runs and terminates the workers (Day 6: without it, a force-kill left orphaned workers).
 
 ---
 
 ## 4. Performance targets (MacBook M-series, 720p input)
+
+These are the Day 1–6 numbers on the laptop. In the upgrade phase heavy work runs on server GPUs (§3, *Compute*), and
+numbers measured there are marked with the GPU they ran on.
+
 
 | Item | Target |
 |---|---|
@@ -673,6 +731,66 @@ Stock videos rarely show a real ORANGE/RED crush or a stuck crowd. So: real vide
 "no false alarms at low levels"; fake metric sequences prove the rules; demo overrides show the full GREEN → RED path.
 This goes into the README's limitations.
 
+**Upgrade phase, step 4a: zero-shot comparison of density models (no training; PLAN.md step 4).** This protocol is
+recorded **before anything runs**. It becomes final once the user confirms it, and nothing changes after the run.
+- **Held-out:** CroHD HT21-01, HT21-02 and HT21-04. This is the training split with public head ground truth, and
+  Sumteo has never used it for tuning or for anything else.
+  - Excluded: HT21-03 (crowd_07, already run once) and crowd_03 / 04.
+  - HT21-02 pans (DATA.md §2). That doesn't matter here, because each frame is counted on its own.
+  - Licence CC BY-NC-SA 3.0. The data stays in a private Kaggle dataset and is never committed.
+  - From now on these three sequences are **held-out only**. They are never used for training or tuning, including in
+    4b.
+- **Frames:** one every 2 s per sequence at native 1920×1080, i.e. MOT frames 1, 51, 101, … (25 fps), fixed before
+  the run. Frames 2 s apart are strongly correlated, so the effective sample is much smaller than the frame count.
+- **Label:** the `gt.txt` rows at that frame with class 1 (pedestrian) and the counted flag = 1. This is the crowd_07
+  filter: crowd_07 had only classes 1 and 4, and class 4 was dropped as "Ignore".
+  - Labels cover the whole frame, with no zone. These sequences have no calibration, so 4a tests **counting only**. It
+    does not test people/m² or levels, and level accuracy is not measured.
+  - The ground truth includes partly occluded heads, so it counts more than any camera can see. This is the same
+    limit as crowd_07.
+- **Candidates:** the list is fixed, and no candidate is added after the run. Each runs with its **published**
+  inference settings. Each candidate's preprocessing (input size, tiling or sliding window, normalisation, point
+  threshold) is written into the notebook before the run and reported with the results. Nothing is tuned on the
+  held-out set.
+  0. DM-Count NWPU, the current pipeline (baseline). It uses the same preprocessing as `perception/density.py` and
+     gives the raw count per frame, without the system's zone or median smoothing.
+  1. DM-Count UCF-QNRF (weights already in `models/`)
+  2. CLIP-EBC ViT-B/16, NWPU weights
+  3. CLIP-EBC ViT-B/16, UCF-QNRF weights
+  4. APGCC, SHA weights (point-based, published threshold)
+  5. P2PNet, SHA weights (point-based, published threshold 0.5)
+
+  Licences are checked before **adoption**, not before evaluation. The winner's code and weights must be usable in
+  this AGPL-3.0 project; P2PNet's Tencent licence especially is checked first. The candidates' training sets (NWPU,
+  UCF-QNRF, SHA) are assumed not to contain CroHD frames. This is not checked, and it is stated with the result.
+- **Metrics:**
+  - per sequence: MAE, RMSE, and mean error (bias), each also as % of that sequence's mean label
+  - pooled over all frames: the same three
+  - **macro:** the mean of the three per-sequence MAE %, so the longest or densest sequence doesn't decide alone
+  - time per 1080p frame and peak GPU memory on a Kaggle T4
+- **Decision rule (fixed now):** the winner is the candidate with the lowest **macro MAE %**. It is adopted only if
+  all three hold:
+  1. its macro MAE % beats the baseline's by **≥ 15%** (relative)
+  2. its pooled mean error is **no more negative** than the baseline's, because under-counting is the unsafe direction
+     (§2.6)
+  3. it runs at **≥ 1 frame/s** on a T4
+
+  If two candidates are within 5% of each other on macro MAE %, the one with the smaller |bias| wins, then the faster
+  one. If no candidate passes, DM-Count NWPU stays and 4b gets its own protocol.
+- **Run once:** one notebook execution. The results go into `docs/results.md` together with the notebook's Kaggle
+  version (and the repo commit, once the user commits it). Nothing is re-run after the numbers are seen.
+  - A candidate that fails for a technical reason (crash, missing weights) may be fixed and run on its own, with the
+    same fixed settings, and this is noted.
+  - The earlier numbers stand as measured (crowd_07: −49%).
+  - Running the winner on crowd_07 afterwards is a diagnostic only, never a result: that clip has already been run
+    once.
+- **Adoption:** the winner goes behind `DensityEstimator` (`perception/density.py`) as a `models.density` option, so
+  the swap stays in one file. Then the demo cameras are re-recorded; those are demo recordings, not an evaluation.
+
+**Step 4b (only if 4a adopts nothing; its own protocol, written here before it runs):** fine-tune on a dense training
+set that never includes HT21-01/02/04 (e.g. JHU-Crowd++ train, licence checked). Then test once on the same 4a frames
+with the same metrics and decision rule.
+
 ---
 
 ## 6. Out of scope (integration points for a real deployment)
@@ -695,6 +813,9 @@ location-targeted disaster text messages, KakaoTalk AlimTalk business channel, s
 | DB | SQLite (→ Postgres later) |
 | Alerts | In-platform (WebSocket + browser notifications); optional KakaoTalk API |
 | Dashboard | Next.js + Tailwind + Recharts |
+| Maps | Kakao Maps JS SDK, behind one component (a swap to NAVER Maps is open, §2.12) |
+| LLM (upgrade phase) | Gemini API, text only, annotate only (§2.14) |
+| Training / GPU (upgrade phase) | Kaggle (train / eval), Colab (recording), Modal (optional live demo) |
 | Packaging | Docker + docker-compose |
 
 > **License:** the project's code is **AGPL-3.0** (`LICENSE`; user decision, Day 6: "easiest and free"), the same as
