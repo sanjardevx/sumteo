@@ -11,3 +11,4 @@ uvicorn[standard]
 httpx
 python-dotenv
 pytest
+httpx2

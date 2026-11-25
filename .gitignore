@@ -39,3 +39,8 @@ docs/**/day-*.md
 
 # Agent instructions: kept locally, not in the repo
 CLAUDE.md
+
+# Local agent tooling (skills, launch configs): per machine, not part of the project
+.agents/
+.claude/
+skills-lock.json
